@@ -1,97 +1,116 @@
-"""Fake workers for piece 1. Plain Python, no AI.
+"""Fake workers. Plain Python, no AI.
 
 Each worker takes what it needs and returns its form. Nothing else.
-In piece 3 these get replaced by Claude calls that return the SAME forms,
-so the manager will not change at all.
+ClaudeWorkers (claude_workers.py) returns the SAME forms, so the boss never changes.
 """
 
 import re
 
-from forms import Claim, Facts, Investigation, Review
+from forms import Match, Posting, Requirements, Review
 
-# --- A tiny fake "records system" the investigator looks things up in ---
+# --- A made-up candidate's portfolio. The investigator looks things up here. ---
 
-POLICIES = {
-    "POL-100": {"active": True, "limit_eur": 5000.0},
-    "POL-200": {"active": False, "limit_eur": 3000.0},
+CANDIDATE_YEARS = 4
+SKILLS = {
+    "python": "Main language for 5 years",
+    "pytorch": "Fine-tuned vision models for defect detection",
+    "docker": "Packaged and deployed APIs",
+    "sql": "Reporting queries and data pipelines",
+    "fastapi": "Built internal REST APIs",
+    "azure": "Deployed services on Azure",
+    "rag": "Built a document question-answering system",
 }
-PRIOR_CLAIMS = {"POL-100": 0, "POL-200": 2}
-TYPICAL_REPAIR_COST_EUR = {"bumper": 900.0, "windshield": 600.0, "door": 1500.0}
+PROJECTS = {
+    "Invoice extraction pipeline": ["python", "rag", "fastapi"],
+    "Defect detection with YOLO": ["python", "pytorch", "docker"],
+    "Sales forecasting dashboard": ["python", "sql"],
+}
 
 
 def _find(field: str, text: str) -> str | None:
-    """Find 'Field: value' in a document."""
+    """Find 'Field: value' in the posting text."""
     match = re.search(rf"{field}:\s*(.+)", text)
     return match.group(1).strip() if match else None
 
 
-def clerk(claim: Claim, feedback: str | None) -> Facts:
+def best_projects(skills: list[str]) -> list[str]:
+    """The two projects that use the most of these skills."""
+    wanted = {s.lower() for s in skills}
+    ranked = sorted(PROJECTS, key=lambda p: len(wanted & set(PROJECTS[p])), reverse=True)
+    return [p for p in ranked if wanted & set(PROJECTS[p])][:2]
+
+
+def fit_score(match: Match) -> int:
+    """1-5 from the share of must-have skills matched. Plain math, in code."""
+    total = len(match.matched_skills) + len(match.missing_skills)
+    if total == 0:
+        return 1
+    return 1 + round(4 * len(match.matched_skills) / total)
+
+
+def clerk(posting: Posting, feedback: str | None) -> Requirements:
     # The fake clerk is a bit careless: on the first try it only reads the
-    # first document. If the reviewer sent it back, it reads all of them.
-    docs = claim.documents if feedback else claim.documents[:1]
-    text = "\n".join(docs)
+    # first section. If it was sent back, it reads all of them.
+    sections = posting.sections if feedback else posting.sections[:1]
+    text = "\n".join(sections)
 
-    amount = _find("Amount", text)
-    return Facts(
-        customer_name=_find("Name", text) or "unknown",
-        incident_date=_find("Date", text) or "unknown",
-        damage_description=_find("Damage", text) or "unknown",
-        claimed_amount_eur=float(amount) if amount else None,
+    skills = _find("Skills", text)
+    years = _find("Experience", text)
+    return Requirements(
+        role_title=_find("Title", text) or "unknown",
+        company=_find("Company", text) or "unknown",
+        must_have_skills=[s.strip() for s in skills.split(",")] if skills else [],
+        german_level_required=_find("German", text) or "unknown",
+        min_years_experience=int(years) if years else None,
     )
 
 
-def investigator(claim: Claim, facts: Facts) -> Investigation:
-    policy = POLICIES.get(claim.policy_number, {"active": False, "limit_eur": 0.0})
-
-    typical = None
-    for part, cost in TYPICAL_REPAIR_COST_EUR.items():
-        if part in facts.damage_description.lower():
-            typical = cost
-
-    return Investigation(
-        policy_active=policy["active"],
-        coverage_limit_eur=policy["limit_eur"],
-        prior_claims_last_3y=PRIOR_CLAIMS.get(claim.policy_number, 0),
-        typical_repair_cost_eur=typical,
+def investigator(req: Requirements) -> Match:
+    matched = [s for s in req.must_have_skills if s.lower() in SKILLS]
+    missing = [s for s in req.must_have_skills if s.lower() not in SKILLS]
+    return Match(
+        matched_skills=matched,
+        missing_skills=missing,
+        best_projects=best_projects(matched),
+        candidate_years_experience=CANDIDATE_YEARS,
     )
 
 
-def reviewer(facts: Facts, inv: Investigation) -> Review:
-    if facts.claimed_amount_eur is None:
+def reviewer(req: Requirements, match: Match) -> Review:
+    covered = set(match.matched_skills) | set(match.missing_skills)
+    if covered != set(req.must_have_skills):
         return Review(
             verdict="send_back",
-            send_back_to="clerk",
-            reason="Claimed amount is missing. Check every document, including the invoice.",
+            send_back_to="investigator",
+            reason="The match doesn't cover every required skill. Check each one.",
         )
-    if not inv.policy_active:
-        return Review(verdict="recommend_reject", reason="Policy is not active.")
 
-    amount = facts.claimed_amount_eur
-    if inv.typical_repair_cost_eur and amount > 2 * inv.typical_repair_cost_eur:
+    score = fit_score(match)
+    if len(match.missing_skills) > len(match.matched_skills):
         return Review(
-            verdict="recommend_reject",
-            reason=f"{amount:.0f} EUR is more than twice the typical "
-            f"{inv.typical_repair_cost_eur:.0f} EUR for this repair.",
+            verdict="recommend_skip",
+            reason=f"Missing more skills than matched: {', '.join(match.missing_skills)}.",
+            fit_score=score,
         )
-
-    payout = min(amount, inv.coverage_limit_eur)
     return Review(
-        verdict="recommend_payout",
-        reason="Policy active, amount plausible.",
-        payout_eur=payout,
+        verdict="recommend_apply",
+        reason=f"Strong match. Lead with: {', '.join(match.best_projects)}.",
+        fit_score=score,
     )
 
 
 class FakeWorkers:
-    """The team the manager works with. The manager only knows these three
-    method names, so any other team with the same methods can be swapped in:
-    ReplayWorkers in piece 2, Claude workers in piece 3."""
+    """The team the boss works with. The boss only knows these three method
+    names, so any other team with the same methods can be swapped in:
+    ReplayWorkers (replay.py) or ClaudeWorkers (claude_workers.py)."""
 
-    def clerk(self, claim: Claim, feedback: str | None) -> Facts:
-        return clerk(claim, feedback)
+    last_job_cost_usd = 0.0  # fake workers are free
 
-    def investigator(self, claim: Claim, facts: Facts) -> Investigation:
-        return investigator(claim, facts)
+    def clerk(self, posting: Posting, feedback: str | None) -> Requirements:
+        return clerk(posting, feedback)
 
-    def reviewer(self, facts: Facts, inv: Investigation) -> Review:
-        return reviewer(facts, inv)
+    def investigator(self, req: Requirements) -> Match:
+        return investigator(req)
+
+    def reviewer(self, req: Requirements, match: Match) -> Review:
+        return reviewer(req, match)

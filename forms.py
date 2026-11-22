@@ -1,47 +1,49 @@
 """The forms the workers hand to each other.
 
 Rule: workers never pass free text to each other. Each one fills a fixed form,
-so the next worker (and the manager) always knows exactly what it gets.
+so the next worker (and the boss) always knows exactly what it gets.
 """
 
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-
-class Claim(BaseModel):
-    """What arrives at the office: the raw documents for one claim."""
-
-    claim_id: str
-    policy_number: str
-    documents: list[str]
+GermanLevel = Literal["none", "A1", "A2", "B1", "B2", "C1", "C2", "native", "unknown"]
 
 
-class Facts(BaseModel):
-    """The clerk's form: facts pulled out of the documents."""
+class Posting(BaseModel):
+    """What arrives: one job posting, split into sections (intro, requirements, ...)."""
 
-    customer_name: str
-    incident_date: str
-    damage_description: str
-    claimed_amount_eur: float | None  # None = the clerk could not find it
+    job_id: str
+    sections: list[str]
 
 
-class Investigation(BaseModel):
-    """The investigator's form: what our records say about this claim."""
+class Requirements(BaseModel):
+    """The clerk's form: what the posting asks for."""
 
-    policy_active: bool
-    coverage_limit_eur: float
-    prior_claims_last_3y: int
-    typical_repair_cost_eur: float | None  # None = no reference price found
+    role_title: str
+    company: str
+    must_have_skills: list[str]
+    german_level_required: GermanLevel
+    min_years_experience: int | None  # None = the posting doesn't say
+
+
+class Match(BaseModel):
+    """The investigator's form: how the candidate's portfolio matches the requirements."""
+
+    matched_skills: list[str]
+    missing_skills: list[str]
+    best_projects: list[str]  # the portfolio projects that fit best
+    candidate_years_experience: int
 
 
 class Review(BaseModel):
     """The reviewer's form: a recommendation, or send it back with a reason."""
 
-    verdict: Literal["recommend_payout", "recommend_reject", "send_back"]
+    verdict: Literal["recommend_apply", "recommend_skip", "send_back"]
     send_back_to: Literal["clerk", "investigator"] | None = None
     reason: str
-    payout_eur: float = 0.0
+    fit_score: int = 0  # 1-5, computed in code from the match, never by the LLM
 
 
 class Step(BaseModel):
@@ -51,17 +53,18 @@ class Step(BaseModel):
     worker: str
     summary: str
     output: dict  # the exact form the worker returned, so a replay can feed it back
+    cost_usd: float = 0.0
 
 
-class ClaimState(BaseModel):
-    """The claim's folder. The manager reads it to decide what happens next."""
+class JobState(BaseModel):
+    """The job's folder. The boss reads it to decide what happens next."""
 
-    claim: Claim
-    facts: Facts | None = None
-    investigation: Investigation | None = None
+    posting: Posting
+    requirements: Requirements | None = None
+    match: Match | None = None
     review: Review | None = None
 
-    # Notes from the reviewer, addressed to one worker: {"clerk": "amount missing..."}
+    # Notes addressed to one worker: {"clerk": "skills missing, read every section"}
     feedback: dict[str, str] = Field(default_factory=dict)
 
     status: Literal["in_progress", "waiting_for_human", "closed", "stopped"] = "in_progress"
@@ -69,4 +72,5 @@ class ClaimState(BaseModel):
     human_decision: Literal["agreed", "overruled"] | None = None
 
     steps_taken: int = 0
+    cost_usd: float = 0.0
     trace: list[Step] = Field(default_factory=list)

@@ -1,14 +1,13 @@
-"""Replay: run the manager again, but feed it the answers recorded last time.
+"""Replay: run the boss again, but feed it the answers recorded last time.
 
-No worker does real work (and in piece 3: no LLM calls, no cost).
-If the manager makes the same decisions, the replay ends where the original
-ended. If you changed the manager's rules, the replay shows exactly where
-the behaviour changed.
+No worker does real work (with Claude workers: no API calls, no cost).
+If the boss makes the same decisions, the replay ends where the original
+ended. If you changed the boss's rules, the replay shows where it changed.
 """
 
-from forms import Facts, Investigation, Review, Step
-from manager import run_claim
 import store
+from forms import Match, Requirements, Review, Step
+from manager import run_job
 
 
 class ReplayMismatch(Exception):
@@ -20,24 +19,27 @@ class ReplayWorkers:
 
     def __init__(self, recorded: list[Step]):
         self._queue = list(recorded)
+        self.last_job_cost_usd = 0.0
 
     def _next(self, worker: str, form):
         if not self._queue:
-            raise ReplayMismatch(f"The manager asked for the {worker}, but the recording has no more steps.")
+            raise ReplayMismatch(f"The boss asked for the {worker}, but the recording has no more steps.")
         step = self._queue.pop(0)
         if step.worker != worker:
             raise ReplayMismatch(
-                f"Step {step.step}: the recording says {step.worker}, but the manager asked for the {worker}."
+                f"Step {step.step}: the recording says {step.worker}, but the boss asked for the {worker}."
             )
+        # Report the cost the step had originally, so budget decisions replay the same way.
+        self.last_job_cost_usd = step.cost_usd
         return form.model_validate(step.output)
 
-    def clerk(self, claim, feedback):
-        return self._next("clerk", Facts)
+    def clerk(self, posting, feedback):
+        return self._next("clerk", Requirements)
 
-    def investigator(self, claim, facts):
-        return self._next("investigator", Investigation)
+    def investigator(self, req):
+        return self._next("investigator", Match)
 
-    def reviewer(self, facts, inv):
+    def reviewer(self, req, match):
         return self._next("reviewer", Review)
 
 
@@ -45,23 +47,23 @@ def outcome(state) -> dict:
     """What the machine decided (the human's click is not part of it)."""
     return {
         "steps": state.steps_taken,
-        "stopped": state.stop_reason is not None,
+        "stop_reason": state.stop_reason,
         "verdict": state.review.verdict if state.review else None,
-        "payout_eur": state.review.payout_eur if state.review else None,
+        "cost_usd": round(state.cost_usd, 4),
     }
 
 
-def replay(claim_id: str, from_step: int = 0) -> None:
-    original = store.load_latest(claim_id)
-    start = store.load_at_step(claim_id, from_step)
+def replay(job_id: str, from_step: int = 0) -> None:
+    original = store.load_latest(job_id)
+    start = store.load_at_step(job_id, from_step)
     if original is None or start is None:
-        print(f"No saved copy of {claim_id} at step {from_step}.")
+        print(f"No saved copy of {job_id} at step {from_step}.")
         return
 
-    print(f"Replaying {claim_id} from the copy saved after step {from_step}")
+    print(f"Replaying {job_id} from the copy saved after step {from_step}")
     recorded = original.trace[from_step:]  # the answers given after that point
     try:
-        replayed = run_claim(start, workers=ReplayWorkers(recorded))
+        replayed = run_job(start, workers=ReplayWorkers(recorded))
     except ReplayMismatch as e:
         print(f"  MISMATCH: {e}")
         return

@@ -1,62 +1,91 @@
-"""The manager (supervisor). This is the orchestration.
+"""The boss (manager). This is the orchestration.
 
-It never does the work itself. It looks at the claim's folder, decides who
-works next, runs that worker, writes the result into the folder, and repeats.
-It stops in exactly three ways:
-  1. The reviewer made a recommendation -> wait for a human.
-  2. The step limit is reached         -> stop and flag it.
-  3. (piece 3) the money budget is used up.
+It never does the work itself. It looks at the job's folder, decides who works
+next, runs that worker, writes the result into the folder, and repeats.
 
-New in piece 2:
-  - The team of workers is passed in (fake team, replay team, later Claude team).
-  - After every step it calls on_step(state), which saves a copy of the folder.
+It stops in five ways:
+  1. The reviewer made a recommendation   -> wait for a human.
+  2. The early check found a blocker      -> stop and say why.
+  3. The step limit is reached            -> stop.
+  4. The money budget is used up          -> stop.
+  5. A worker fails (error, refusal)      -> stop.
 """
 
 from typing import Callable
 
-from forms import ClaimState, Step
+from forms import JobState, Step
 
 MAX_STEPS = 8
+MAX_COST_USD = 0.25  # per job posting
+GERMAN_BLOCKERS = {"C1", "C2", "native"}
 
 
-def next_worker(state: ClaimState) -> str | None:
+def next_worker(state: JobState) -> str | None:
     """Routing rule: whoever's form is still empty goes next, in order."""
-    if state.facts is None:
+    if state.requirements is None:
         return "clerk"
-    if state.investigation is None:
+    if state.match is None:
         return "investigator"
     if state.review is None:
         return "reviewer"
     return None  # every form is filled -> nobody left, a human decides
 
 
-def send_back(state: ClaimState) -> None:
-    """The reviewer rejected someone's work: clear that form and everything after it."""
+def check_requirements(state: JobState) -> str | None:
+    """Early check, right after the clerk. Plain code, free.
+    Returns a stop reason, or None if all is fine."""
+    req = state.requirements
+    if req is None:
+        return None  # the clerk hasn't worked yet
+
+    if req.german_level_required in GERMAN_BLOCKERS:
+        return f"Hard blocker: German {req.german_level_required} required."
+
+    if req.role_title != "unknown" and req.must_have_skills:
+        return None  # the basics are there
+
+    if "clerk" not in state.feedback:  # first miss: one retry
+        state.feedback["clerk"] = "Role or skills missing. Read every section of the posting."
+        state.requirements = None  # erase the clerk's form, so the clerk works again
+        return None
+
+    return "Still no role or skills after a retry. Ask the recruiter for the full posting."
+
+
+def send_back(state: JobState) -> None:
+    """The reviewer rejected someone's work: erase that form and everything after it."""
     target = state.review.send_back_to
     state.feedback[target] = state.review.reason
 
     if target == "clerk":
-        state.facts = None
-        state.investigation = None  # it was based on the old facts
+        state.requirements = None
+        state.match = None  # it was based on the old requirements
     elif target == "investigator":
-        state.investigation = None
+        state.match = None
     state.review = None
 
 
-def run_claim(
-    state: ClaimState,
+def run_job(
+    state: JobState,
     workers,
-    on_step: Callable[[ClaimState], None] | None = None,
-) -> ClaimState:
-    """Run the claim until it waits for a human or is stopped.
+    on_step: Callable[[JobState], None] | None = None,
+) -> JobState:
+    """Run the job until it waits for a human or is stopped.
 
     Works the same whether `state` is brand new or loaded from a saved copy:
-    the folder says what is already done, so the manager just carries on.
+    the folder says what is already done, so the boss just carries on.
     """
     while state.status == "in_progress":
         if state.steps_taken >= MAX_STEPS:
-            state.status = "stopped"
-            state.stop_reason = f"Hit the step limit ({MAX_STEPS}). Needs a person."
+            stop(state, f"Hit the step limit ({MAX_STEPS}).")
+            break
+        if state.cost_usd >= MAX_COST_USD:
+            stop(state, f"Budget used up (${state.cost_usd:.3f} of ${MAX_COST_USD:.2f}).")
+            break
+
+        problem = check_requirements(state)
+        if problem:
+            stop(state, problem)
             break
 
         worker = next_worker(state)
@@ -65,27 +94,17 @@ def run_claim(
             break
 
         state.steps_taken += 1
+        try:
+            output, summary = do_step(state, worker, workers)
+        except Exception as e:  # a broken worker must not take the whole office down
+            state.cost_usd += workers.last_job_cost_usd  # money spent before the failure still counts
+            stop(state, f"The {worker} failed: {e}")
+            break
 
-        if worker == "clerk":
-            output = workers.clerk(state.claim, state.feedback.get("clerk"))
-            state.facts = output
-            summary = f"amount={output.claimed_amount_eur}, damage={output.damage_description!r}"
-
-        elif worker == "investigator":
-            output = workers.investigator(state.claim, state.facts)
-            state.investigation = output
-            summary = f"policy_active={output.policy_active}, limit={output.coverage_limit_eur}, typical={output.typical_repair_cost_eur}"
-
-        elif worker == "reviewer":
-            output = workers.reviewer(state.facts, state.investigation)
-            state.review = output
-            summary = f"{output.verdict}: {output.reason}"
-            if output.verdict == "send_back":
-                summary += f" (-> {output.send_back_to})"
-                send_back(state)
-
+        cost = workers.last_job_cost_usd
+        state.cost_usd += cost
         state.trace.append(
-            Step(step=state.steps_taken, worker=worker, summary=summary, output=output.model_dump())
+            Step(step=state.steps_taken, worker=worker, summary=summary, output=output.model_dump(), cost_usd=cost)
         )
         if on_step:
             on_step(state)  # save a copy of the folder before doing anything else
@@ -93,10 +112,38 @@ def run_claim(
     return state
 
 
-def human_gate(state: ClaimState, auto_agree: bool = False) -> ClaimState:
-    """Nothing is paid until a person says yes."""
+def do_step(state: JobState, worker: str, workers):
+    """Run one worker and write its form into the folder."""
+    if worker == "clerk":
+        output = workers.clerk(state.posting, state.feedback.get("clerk"))
+        state.requirements = output
+        summary = f"{output.role_title!r} skills={output.must_have_skills} german={output.german_level_required}"
+
+    elif worker == "investigator":
+        output = workers.investigator(state.requirements)
+        state.match = output
+        summary = f"matched={output.matched_skills} missing={output.missing_skills}"
+
+    elif worker == "reviewer":
+        output = workers.reviewer(state.requirements, state.match)
+        state.review = output
+        summary = f"{output.verdict} (fit {output.fit_score}/5): {output.reason}"
+        if output.verdict == "send_back":
+            summary += f" (-> {output.send_back_to})"
+            send_back(state)
+
+    return output, summary
+
+
+def stop(state: JobState, reason: str) -> None:
+    state.status = "stopped"
+    state.stop_reason = reason
+
+
+def human_gate(state: JobState, auto_agree: bool = False) -> JobState:
+    """Nothing is sent until a person says yes."""
     review = state.review
-    print(f"  RECOMMENDATION: {review.verdict}  payout={review.payout_eur:.0f} EUR")
+    print(f"  RECOMMENDATION: {review.verdict}  fit {review.fit_score}/5")
     print(f"  reason: {review.reason}")
 
     if auto_agree:
