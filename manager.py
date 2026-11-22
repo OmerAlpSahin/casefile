@@ -13,7 +13,7 @@ It stops in five ways:
 
 from typing import Callable
 
-from forms import JobState, Step
+from forms import JobState, Match, Requirements, Step
 
 MAX_STEPS = 8
 MAX_COST_USD = 0.25  # per job posting
@@ -122,8 +122,11 @@ def do_step(state: JobState, worker: str, workers):
 
     elif worker == "investigator":
         output = workers.investigator(state.requirements)
+        dropped = keep_required_skills(output, state.requirements)
         state.match = output
         summary = f"matched={output.matched_skills} missing={output.missing_skills}"
+        if dropped:
+            summary += f" (boss dropped, not in the requirements: {dropped})"
 
     elif worker == "reviewer":
         output = workers.reviewer(state.requirements, state.match)
@@ -134,6 +137,16 @@ def do_step(state: JobState, worker: str, workers):
             send_back(state)
 
     return output, summary
+
+
+def keep_required_skills(match: Match, req: Requirements) -> list[str]:
+    """The boss checks the investigator's form: only skills the clerk listed
+    may appear in it. Anything else is removed. Returns what was removed."""
+    required = {s.lower() for s in req.must_have_skills}
+    dropped = [s for s in match.matched_skills + match.missing_skills if s.lower() not in required]
+    match.matched_skills = [s for s in match.matched_skills if s.lower() in required]
+    match.missing_skills = [s for s in match.missing_skills if s.lower() in required]
+    return dropped
 
 
 def stop(state: JobState, reason: str) -> None:

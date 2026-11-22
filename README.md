@@ -37,7 +37,9 @@ nice-to-have skills, German levels, vague postings and one with a hidden instruc
 
 The fake team fails on prose postings and never checks years of experience.
 The Claude team's one skills miss: the investigator listed "German (B1)" as a missing skill,
-which is not a skill. Postings stopped by the early check cost about $0.004.
+which is not a skill. Fixed afterwards in the boss: it now removes any skill from the
+investigator's form that the clerk didn't list (EVAL-08 rerun: right).
+Postings stopped by the early check cost about $0.004.
 
 ![Cost per posting](results/cost_claude.png)
 
