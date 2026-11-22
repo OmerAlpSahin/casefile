@@ -5,6 +5,8 @@
     python run.py resume                     # continue every posting that is not finished
     python run.py replay JOB-002             # replay a posting from its recorded answers
     python run.py show JOB-002               # print the newest saved copy
+    python run.py eval                       # score the office on 30 postings with known answers
+    python run.py eval --claude --limit 3    # same with Claude, only the first 3 postings
 
 Options for fresh/resume:
     --auto          answer "yes" at every human gate
@@ -127,7 +129,16 @@ def main() -> None:
     p = sub.add_parser("show")
     p.add_argument("job_id")
 
+    p = sub.add_parser("eval")
+    p.add_argument("--claude", action="store_true")
+    p.add_argument("--limit", type=int, help="only the first N postings")
+
     args = parser.parse_args()
+    if args.command == "eval":
+        from evaluate import evaluate
+
+        evaluate(lambda: make_team(args.claude), "claude" if args.claude else "fake", args.limit)
+        return
     if args.command in ("fresh", "resume") and args.budget is not None:
         manager.MAX_COST_USD = args.budget
 

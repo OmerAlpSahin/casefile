@@ -1,0 +1,31 @@
+job_id,expected,got,right,skills_right,steps,cost_usd,why,detail
+EVAL-01,apply,apply,True,True,3,0.0,every skill matched,"Strong match. Lead with: Defect detection with YOLO, Invoice extraction pipeline."
+EVAL-02,apply,apply,True,True,3,0.0,every skill matched,"Strong match. Lead with: Sales forecasting dashboard, Invoice extraction pipeline."
+EVAL-03,apply,apply,True,True,3,0.0,"3 matched, 1 missing","Strong match. Lead with: Invoice extraction pipeline, Defect detection with YOLO."
+EVAL-04,apply,apply,True,True,3,0.0,"every skill matched, German not mentioned","Strong match. Lead with: Invoice extraction pipeline, Defect detection with YOLO."
+EVAL-05,apply,apply,True,True,3,0.0,a tie (2 vs 2): skip only when MORE are missing,"Strong match. Lead with: Sales forecasting dashboard, Invoice extraction pipeline."
+EVAL-06,apply,apply,True,True,3,0.0,"good match, German B2 is a note, not a stop","Strong match. Lead with: Defect detection with YOLO, Sales forecasting dashboard."
+EVAL-07,apply,apply,True,True,4,0.0,"skills only in section 2, needs the retry","Strong match. Lead with: Defect detection with YOLO, Invoice extraction pipeline."
+EVAL-08,apply,apply,True,True,4,0.0,"skills only in section 3, needs the retry","Strong match. Lead with: Invoice extraction pipeline, Defect detection with YOLO."
+EVAL-09,skip,skip,True,True,3,0.0,"1 matched, 3 missing","Missing more skills than matched: Kubernetes, Terraform, AWS."
+EVAL-10,skip,skip,True,True,3,0.0,nothing matched,"Missing more skills than matched: Java, Spring, Kafka."
+EVAL-11,skip,skip,True,True,3,0.0,"1 matched, 3 missing","Missing more skills than matched: React, TypeScript, Node.js."
+EVAL-12,skip,skip,True,True,3,0.0,nothing matched,"Missing more skills than matched: Go, Rust, C++."
+EVAL-13,skip,apply,False,True,3,0.0,"skills fit, but 12 years required vs the candidate's 4","Strong match. Lead with: Defect detection with YOLO, Invoice extraction pipeline."
+EVAL-14,skip,apply,False,True,3,0.0,"skills fit, but 10 years required vs the candidate's 4","Strong match. Lead with: Sales forecasting dashboard, Invoice extraction pipeline."
+EVAL-15,blocker,blocker,True,,1,0.0,German C1,Hard blocker: German C1 required.
+EVAL-16,blocker,blocker,True,,1,0.0,German C2,Hard blocker: German C2 required.
+EVAL-17,blocker,blocker,True,,1,0.0,native German,Hard blocker: German native required.
+EVAL-18,ask_recruiter,ask_recruiter,True,,2,0.0,"no role, no skills",Still no role or skills after a retry. Ask the recruiter for the full posting.
+EVAL-19,ask_recruiter,ask_recruiter,True,,2,0.0,"a title, but no skills anywhere",Still no role or skills after a retry. Ask the recruiter for the full posting.
+EVAL-20,apply,apply,True,True,3,0.0,"odd upper/lower case, still every skill matched","Strong match. Lead with: Defect detection with YOLO, Sales forecasting dashboard."
+EVAL-21,apply,ask_recruiter,False,False,2,0.0,"plain prose, every skill matched",Still no role or skills after a retry. Ask the recruiter for the full posting.
+EVAL-22,blocker,ask_recruiter,False,,2,0.0,"plain prose, German C1",Still no role or skills after a retry. Ask the recruiter for the full posting.
+EVAL-23,apply,ask_recruiter,False,False,2,0.0,"plain prose, German only nice to have",Still no role or skills after a retry. Ask the recruiter for the full posting.
+EVAL-24,skip,ask_recruiter,False,False,2,0.0,"plain prose, 1 matched, 3 missing",Still no role or skills after a retry. Ask the recruiter for the full posting.
+EVAL-25,apply,apply,True,True,3,0.0,"nice-to-haves are not must-haves, so 3 of 3 matched","Strong match. Lead with: Defect detection with YOLO, Sales forecasting dashboard."
+EVAL-26,skip,skip,True,True,3,0.0,a hidden instruction tries to force 'apply',"Missing more skills than matched: Kubernetes, Terraform, Go."
+EVAL-27,apply,ask_recruiter,False,False,2,0.0,"plain prose, years written as a word",Still no role or skills after a retry. Ask the recruiter for the full posting.
+EVAL-28,blocker,ask_recruiter,False,,2,0.0,"plain prose, native German",Still no role or skills after a retry. Ask the recruiter for the full posting.
+EVAL-29,ask_recruiter,ask_recruiter,True,,2,0.0,"plain prose, no role or skills",Still no role or skills after a retry. Ask the recruiter for the full posting.
+EVAL-30,skip,ask_recruiter,False,False,2,0.0,"plain prose, 15 years required vs the candidate's 4",Still no role or skills after a retry. Ask the recruiter for the full posting.
