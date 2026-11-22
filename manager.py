@@ -17,7 +17,8 @@ from forms import JobState, Step
 
 MAX_STEPS = 8
 MAX_COST_USD = 0.25  # per job posting
-GERMAN_BLOCKERS = {"C1", "C2", "native"}
+GERMAN_BLOCKERS = {"C1", "C2", "native"}  # stop the posting
+GERMAN_WARNINGS = {"B1", "B2"}  # don't stop, but always tell the human
 
 
 def next_worker(state: JobState) -> str | None:
@@ -145,6 +146,12 @@ def human_gate(state: JobState, auto_agree: bool = False) -> JobState:
     review = state.review
     print(f"  RECOMMENDATION: {review.verdict}  fit {review.fit_score}/5")
     print(f"  reason: {review.reason}")
+
+    # A fact check in plain code, so the warning shows up every time,
+    # whether or not the reviewer happened to mention it.
+    german = state.requirements.german_level_required
+    if german in GERMAN_WARNINGS:
+        print(f"  NOTE: German {german} required. Check this before applying.")
 
     if auto_agree:
         answer = "y"
